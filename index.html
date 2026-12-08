@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#060b14">
+<meta name="description" content="Daily Task — Level Up Your Life. Gamified tasks, habits, watchlist, shop & money tracker.">
+<meta name="application-name" content="Daily Task">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Daily Task">
+<link rel="manifest" id="pwaManifest">
+<link rel="icon" type="image/png" id="pwaFavicon">
+<link rel="apple-touch-icon" id="pwaAppleIcon">
 <title>Daily Task — Level Up Your Life</title>
 <style>
 :root{
@@ -324,6 +333,13 @@ button { -webkit-font-smoothing: antialiased; }
 .setting-photo-thumb{display:none;width:22px;height:22px;border-radius:50%;border:1px solid var(--mint);background-size:cover;background-position:center;flex:none}
 .setting-download-btn{width:100%;margin-top:4px;padding:11px 12px;border-radius:9px;background:linear-gradient(90deg,rgba(17,231,162,.16),rgba(20,184,255,.16));border:1px solid rgba(17,231,162,.45);color:var(--mint);font-size:10px;font-weight:950;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,.22);transition:.16s}
 .setting-download-btn:hover{background:linear-gradient(90deg,rgba(17,231,162,.24),rgba(20,184,255,.24));border-color:var(--mint)}
+.setting-install-btn{width:100%;margin-top:4px;padding:11px 12px;border-radius:9px;background:linear-gradient(90deg,var(--mint),#14b8ff);border:1px solid rgba(17,231,162,.7);color:#04120e;font-size:10px;font-weight:950;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 10px 28px rgba(17,231,162,.24);transition:.16s}
+.setting-install-btn:hover{filter:brightness(1.07)}
+.setting-install-btn.installed{background:rgba(17,231,162,.1);color:var(--mint);border-color:rgba(17,231,162,.45);box-shadow:none}
+.pwa-status-pill{display:inline-flex;align-items:center;gap:5px;font-size:8px;font-weight:900;padding:4px 8px;border-radius:999px;background:rgba(17,231,162,.09);border:1px solid rgba(17,231,162,.3);color:var(--mint);margin-bottom:10px}
+.pwa-steps{display:grid;gap:6px;margin:0 0 12px}
+.pwa-step{padding:8px 10px;border-radius:9px;background:rgba(7,15,25,.9);border:1px solid rgba(151,190,224,.12);font-size:9px;line-height:1.45;color:#cfd8e4}
+.pwa-step b{color:var(--mint)}
 </style>
 </head>
 <body>
@@ -672,6 +688,7 @@ button { -webkit-font-smoothing: antialiased; }
           <div class="theme-grid" id="themeGrid"></div>
         </div>
 
+        <button type="button" class="setting-install-btn" id="pwaInstallBtn" onclick="handlePwaInstall()">📲 INSTALL APP (PWA)</button>
         <button type="button" class="setting-download-btn" onclick="downloadAppData()">⬇ DOWNLOAD HTML &amp; SAVED DATA</button>
 
         <div class="setting-row" onclick="openResetModal()" style="cursor:pointer;margin-top:4px">
@@ -1069,6 +1086,21 @@ button { -webkit-font-smoothing: antialiased; }
           <button type="submit" class="action primary">SAVE MONEY</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- PWA INSTALL MODAL -->
+  <div class="modal-layer" id="pwaInstallModal">
+    <div class="modal">
+      <div class="form">
+        <h3>Install Daily Task App</h3>
+        <div class="pwa-status-pill" id="pwaModalStatus">✓ PWA Manifest &amp; App Icons Ready</div>
+        <div class="pwa-steps" id="pwaInstallSteps"></div>
+        <div class="actions">
+          <button type="button" class="action" onclick="downloadPwaServiceWorker()">⬇ GET sw.js</button>
+          <button type="button" class="action primary" onclick="closeModal('pwaInstallModal')">GOT IT</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -3449,6 +3481,10 @@ function downloadAppData() {
     if (toastEl) toastEl.classList.remove('show');
     const homeImg = clonedDoc.getElementById('homePhoto');
     if (homeImg) homeImg.removeAttribute('src');
+    ['pwaManifest', 'pwaFavicon', 'pwaAppleIcon'].forEach(id => {
+      const el = clonedDoc.getElementById(id);
+      if (el) el.removeAttribute('href');
+    });
 
     const oldSeed = clonedDoc.getElementById('saved-state-seed');
     if (oldSeed) oldSeed.remove();
@@ -3598,6 +3634,302 @@ function deleteMoneyTransaction(id) {
 }
 
 // =========================================================================
+// PWA ENGINE (MANIFEST, APP ICONS, SERVICE WORKER & WORKING INSTALL BUTTON)
+// =========================================================================
+
+let deferredInstallPrompt = null;
+let pwaInstalled = false;
+let pwaManifestBlobUrl = null;
+let pwaSwRegistered = false;
+
+function isPwaStandalone() {
+  return (
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true ||
+    pwaInstalled
+  );
+}
+
+function createPwaIconDataUrl(size) {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+
+    // Deep synthwave gradient background
+    const bg = ctx.createLinearGradient(0, 0, size, size);
+    bg.addColorStop(0, '#0b1428');
+    bg.addColorStop(0.55, '#19143c');
+    bg.addColorStop(1, '#060c18');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle radial mint/blue neon glow
+    const glow = ctx.createRadialGradient(size * 0.5, size * 0.46, size * 0.05, size * 0.5, size * 0.5, size * 0.48);
+    glow.addColorStop(0, 'rgba(17,231,162,0.34)');
+    glow.addColorStop(0.55, 'rgba(20,184,255,0.14)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    // Rounded neon border frame
+    const pad = Math.round(size * 0.09);
+    const rad = Math.round(size * 0.22);
+    ctx.strokeStyle = '#11e7a2';
+    ctx.lineWidth = Math.max(4, Math.round(size * 0.032));
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(pad, pad, size - pad * 2, size - pad * 2, rad);
+    } else {
+      ctx.rect(pad, pad, size - pad * 2, size - pad * 2);
+    }
+    ctx.stroke();
+
+    // Crown emblem
+    ctx.fillStyle = '#ffbe36';
+    ctx.font = `900 ${Math.round(size * 0.34)}px Inter, Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('♛', size * 0.5, size * 0.42);
+
+    // App monogram badge
+    ctx.fillStyle = '#f5f8fd';
+    ctx.font = `900 ${Math.round(size * 0.145)}px "Arial Black", Inter, sans-serif`;
+    ctx.fillText('LEVEL UP', size * 0.5, size * 0.72);
+
+    return canvas.toDataURL('image/png');
+  } catch (err) {
+    return '';
+  }
+}
+
+function initPwaManifest() {
+  try {
+    const icon192 = createPwaIconDataUrl(192);
+    const icon512 = createPwaIconDataUrl(512);
+
+    const faviconEl = document.getElementById('pwaFavicon');
+    const appleEl = document.getElementById('pwaAppleIcon');
+    if (faviconEl && icon192) faviconEl.href = icon192;
+    if (appleEl && icon192) appleEl.href = icon192;
+
+    const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+    const manifestObj = {
+      name: 'Daily Task — Level Up Your Life',
+      short_name: 'Daily Task',
+      description: 'Gamified daily tasks, habits, watchlist, shop & money tracker.',
+      start_url: isHttp ? location.href : './',
+      scope: isHttp ? new URL('./', location.href).href : './',
+      display: 'standalone',
+      orientation: 'portrait',
+      background_color: '#050912',
+      theme_color: '#060b14',
+      icons: [
+        ...(icon192 ? [{ src: icon192, sizes: '192x192', type: 'image/png', purpose: 'any maskable' }] : []),
+        ...(icon512 ? [{ src: icon512, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] : [])
+      ]
+    };
+
+    const manifestLink = document.getElementById('pwaManifest');
+    if (manifestLink) {
+      if (pwaManifestBlobUrl) {
+        try { URL.revokeObjectURL(pwaManifestBlobUrl); } catch (e) {}
+      }
+      const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+      pwaManifestBlobUrl = URL.createObjectURL(blob);
+      manifestLink.href = pwaManifestBlobUrl;
+    }
+  } catch (err) {
+    // Gracefully skip if running in restricted context
+  }
+}
+
+function registerPwaServiceWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+
+  // Attempt to register ./sw.js when hosted on HTTPS / localhost
+  fetch('./sw.js', { method: 'HEAD', cache: 'no-store' })
+    .then(res => {
+      if (!res.ok) return null;
+      return navigator.serviceWorker.register('./sw.js');
+    })
+    .then(reg => {
+      if (reg) {
+        pwaSwRegistered = true;
+        updatePwaInstallButton();
+      }
+    })
+    .catch(() => {
+      // Single-file standalone mode without external sw.js
+    });
+}
+
+function updatePwaInstallButton() {
+  const btn = document.getElementById('pwaInstallBtn');
+  if (!btn) return;
+
+  if (isPwaStandalone()) {
+    btn.classList.add('installed');
+    btn.textContent = '✓ APP INSTALLED (STANDALONE PWA)';
+  } else if (deferredInstallPrompt) {
+    btn.classList.remove('installed');
+    btn.textContent = '📲 INSTALL APP NOW (ONE-TAP PWA)';
+  } else {
+    btn.classList.remove('installed');
+    btn.textContent = '📲 INSTALL APP (PWA)';
+  }
+}
+
+async function handlePwaInstall() {
+  if (isPwaStandalone()) {
+    showToast('✓ Daily Task is already running as an installed app!');
+    playTone(620, 0.08, 'sine', 0.04);
+    return;
+  }
+
+  if (deferredInstallPrompt) {
+    try {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        pwaInstalled = true;
+        showToast('🎉 Installing Daily Task app...');
+        playTone(740, 0.14, 'triangle', 0.06);
+      } else {
+        showToast('Install cancelled — you can install anytime from Settings');
+      }
+      deferredInstallPrompt = null;
+      updatePwaInstallButton();
+      return;
+    } catch (err) {
+      // Fall back to guided install modal
+    }
+  }
+
+  openPwaInstallGuide();
+}
+
+function openPwaInstallGuide() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isLocalOrPreview = location.protocol === 'file:' || window.self !== window.top;
+
+  const statusEl = document.getElementById('pwaModalStatus');
+  const stepsEl = document.getElementById('pwaInstallSteps');
+  if (!stepsEl) return;
+
+  if (statusEl) {
+    statusEl.textContent = pwaSwRegistered
+      ? '✓ PWA Manifest, Icons & Service Worker Active'
+      : '✓ PWA Manifest & App Icons Ready';
+  }
+
+  let steps = [];
+  if (isIOS) {
+    steps = [
+      '<b>1.</b> Open this page in <b>Safari</b> on your iPhone or iPad.',
+      '<b>2.</b> Tap the <b>Share</b> button (square with upward arrow) at the bottom.',
+      '<b>3.</b> Scroll down and tap <b>Add to Home Screen</b>, then tap <b>Add</b>.'
+    ];
+  } else if (isLocalOrPreview) {
+    steps = [
+      '<b>1.</b> Browsers only show the one-tap native PWA prompt over <b>HTTPS</b> (not inside preview iframes or local <code>file://</code>).',
+      '<b>2.</b> Save both this HTML file and <b>sw.js</b> (using <b>⬇ GET sw.js</b> below) into the same folder on any HTTPS host (GitHub Pages, Netlify, Vercel, or localhost).',
+      '<b>3.</b> Open that link in Chrome/Edge and tap <b>📲 INSTALL APP NOW</b> for instant one-tap installation with offline support.'
+    ];
+  } else if (isAndroid) {
+    steps = [
+      '<b>1.</b> Tap the <b>⋮ menu</b> in the top-right corner of Chrome.',
+      '<b>2.</b> Tap <b>Install app</b> or <b>Add to Home screen</b>.',
+      '<b>3.</b> Confirm <b>Install</b> to launch Daily Task full-screen like a native app.'
+    ];
+  } else {
+    steps = [
+      '<b>1.</b> In Chrome or Edge, look for the <b>Install icon (⊕)</b> on the right side of the address bar.',
+      '<b>2.</b> Or open the browser <b>⋮ menu → Save and Share → Install Daily Task</b>.',
+      '<b>3.</b> For offline caching, place <b>sw.js</b> (from <b>⬇ GET sw.js</b> below) next to this HTML file.'
+    ];
+  }
+
+  stepsEl.innerHTML = steps.map(s => `<div class="pwa-step">${s}</div>`).join('');
+  openModal('pwaInstallModal');
+  playTone(540, 0.06, 'sine', 0.04);
+}
+
+function downloadPwaServiceWorker() {
+  try {
+    const swCode = `const CACHE_NAME = 'daily-task-pwa-v1';
+const APP_SHELL = ['./', './Daily_Task_Level_Up_Ultra_HD.html'];
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL).catch(() => {}))
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys =>
+      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith(
+    caches.match(event.request).then(cached =>
+      cached || fetch(event.request).then(resp => {
+        if (resp && resp.status === 200 && resp.type === 'basic') {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+        }
+        return resp;
+      }).catch(() => caches.match('./'))
+    )
+  );
+});
+`;
+    const blob = new Blob([swCode], { type: 'application/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sw.js';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    playTone(680, 0.1, 'triangle', 0.05);
+    showToast('⬇ Downloaded sw.js — place beside your HTML on HTTPS for offline PWA');
+  } catch (err) {
+    showToast('Unable to download sw.js in this browser view');
+  }
+}
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  updatePwaInstallButton();
+});
+
+window.addEventListener('appinstalled', () => {
+  pwaInstalled = true;
+  deferredInstallPrompt = null;
+  updatePwaInstallButton();
+  playTone(760, 0.16, 'triangle', 0.07);
+  showToast('🎉 Daily Task installed on your device!');
+});
+
+// Initialize PWA manifest immediately so browsers detect installability early
+initPwaManifest();
+
+// =========================================================================
 // INITIALIZATION
 // =========================================================================
 
@@ -3617,6 +3949,8 @@ window.onload = function () {
   renderAll();
   generateHomeArtwork();
   showView('home');
+  registerPwaServiceWorker();
+  updatePwaInstallButton();
 };
 </script>
 </body>
